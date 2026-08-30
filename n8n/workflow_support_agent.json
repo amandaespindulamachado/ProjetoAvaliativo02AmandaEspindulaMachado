@@ -1,0 +1,222 @@
+{
+  "name": "Support Agent Automation",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "parameters": {
+        "path": "support-agent-events",
+        "responseMode": "onReceived",
+        "responseData": "firstEntryJson",
+        "options": {}
+      }
+    },
+    {
+      "id": "parse-payload",
+      "name": "Parse Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1,
+      "position": [450, 300],
+      "parameters": {
+        "values": {
+          "string": [
+            {"name": "ticket_id",    "value": "={{$json.ticket_id}}"},
+            {"name": "action_type",  "value": "={{$json.action_type}}"},
+            {"name": "timestamp",    "value": "={{$json.timestamp}}"},
+            {"name": "customer_id",  "value": "={{$json.customer_id}}"},
+            {"name": "outcome",      "value": "={{$json.outcome}}"},
+            {"name": "approved_by",  "value": "={{$json.approved_by}}"}
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "route-by-action",
+      "name": "Route by Action Type",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.action_type}}",
+              "operation": "contains",
+              "value2": "destructive_action_approved"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "post-slack-alert",
+      "name": "Post Slack Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [850, 200],
+      "parameters": {
+        "channel": "#suporte-alertas",
+        "text": "✅ *Ação destrutiva aprovada!*\n• Ticket: `{{$json.ticket_id}}`\n• Ação: `{{$json.action_type}}`\n• Cliente: `{{$json.customer_id}}`\n• Aprovado por: `{{$json.approved_by}}`\n• Horário: `{{$json.timestamp}}`",
+        "authentication": "oAuth2",
+        "options": {}
+      }
+    },
+    {
+      "id": "log-destructive-sheets",
+      "name": "Log to Google Sheets — Destructive",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 1,
+      "position": [1050, 200],
+      "parameters": {
+        "operation": "append",
+        "spreadsheetId": "={{$env.GOOGLE_SHEET_ID}}",
+        "range": "Acoes_Destrutivas!A:F",
+        "options": {},
+        "values": {
+          "rows": [
+            {
+              "row": [
+                "={{$json.timestamp}}",
+                "={{$json.ticket_id}}",
+                "={{$json.action_type}}",
+                "={{$json.customer_id}}",
+                "={{$json.approved_by}}",
+                "approved"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "log-general-sheets",
+      "name": "Log to Google Sheets — General",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 1,
+      "position": [850, 400],
+      "parameters": {
+        "operation": "append",
+        "spreadsheetId": "={{$env.GOOGLE_SHEET_ID}}",
+        "range": "Eventos_Gerais!A:D",
+        "options": {},
+        "values": {
+          "rows": [
+            {
+              "row": [
+                "={{$json.timestamp}}",
+                "={{$json.ticket_id}}",
+                "={{$json.action_type}}",
+                "={{$json.outcome}}"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "daily-schedule",
+      "name": "Daily Report Schedule (23:59 UTC)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 600],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "59 23 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "query-daily-tickets",
+      "name": "Query Daily Tickets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 1,
+      "position": [450, 600],
+      "parameters": {
+        "operation": "read",
+        "spreadsheetId": "={{$env.GOOGLE_SHEET_ID}}",
+        "range": "Eventos_Gerais!A:D",
+        "options": {
+          "valueRenderMode": "UNFORMATTED_VALUE"
+        }
+      }
+    },
+    {
+      "id": "build-daily-report",
+      "name": "Build Daily Report",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [650, 600],
+      "parameters": {
+        "functionCode": "const today = new Date().toISOString().split('T')[0];\nconst rows = items[0].json.values || [];\n\nconst todayRows = rows.filter(r => r[0] && r[0].startsWith(today));\n\nconst counts = { total: todayRows.length, resolvido: 0, escalado: 0, bloqueado: 0, outros: 0 };\ntodayRows.forEach(r => {\n  const outcome = (r[3] || '').toLowerCase();\n  if (outcome === 'blocked') counts.bloqueado++;\n  else if (outcome === 'escalated') counts.escalado++;\n  else if (outcome === 'success' || outcome === 'completed') counts.resolvido++;\n  else counts.outros++;\n});\n\nconst report = counts.total === 0\n  ? '📊 *Relatório Diário de Suporte*\\n\\nNenhum ticket processado hoje.'\n  : `📊 *Relatório Diário de Suporte — ${today}*\\n\\n` +\n    `• Total: ${counts.total} tickets\\n` +\n    `• ✅ Resolvidos: ${counts.resolvido}\\n` +\n    `• ⚠️ Escalados: ${counts.escalado}\\n` +\n    `• 🚫 Bloqueados por segurança: ${counts.bloqueado}\\n` +\n    `• ❓ Outros: ${counts.outros}`;\n\nreturn [{ json: { report_text: report, date: today, total: counts.total } }];"
+      }
+    },
+    {
+      "id": "send-daily-report-slack",
+      "name": "Send Daily Report to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [850, 600],
+      "parameters": {
+        "channel": "#suporte-relatorios",
+        "text": "={{$json.report_text}}",
+        "authentication": "oAuth2",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [{"node": "Parse Payload", "type": "main", "index": 0}]
+      ]
+    },
+    "Parse Payload": {
+      "main": [
+        [{"node": "Route by Action Type", "type": "main", "index": 0}]
+      ]
+    },
+    "Route by Action Type": {
+      "main": [
+        [{"node": "Post Slack Alert", "type": "main", "index": 0}],
+        [{"node": "Log to Google Sheets — General", "type": "main", "index": 0}]
+      ]
+    },
+    "Post Slack Alert": {
+      "main": [
+        [{"node": "Log to Google Sheets — Destructive", "type": "main", "index": 0}]
+      ]
+    },
+    "Daily Report Schedule (23:59 UTC)": {
+      "main": [
+        [{"node": "Query Daily Tickets", "type": "main", "index": 0}]
+      ]
+    },
+    "Query Daily Tickets": {
+      "main": [
+        [{"node": "Build Daily Report", "type": "main", "index": 0}]
+      ]
+    },
+    "Build Daily Report": {
+      "main": [
+        [{"node": "Send Daily Report to Slack", "type": "main", "index": 0}]
+      ]
+    }
+  },
+  "settings": {
+    "executionTimeout": 60,
+    "saveExecutionProgress": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "tags": ["suporte", "ecommerce", "automacao"],
+  "pinData": {}
+}

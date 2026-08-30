@@ -1,0 +1,86 @@
+name: AI Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  # ── AI Code Review via CodeRabbit ─────────────────────────────────────────
+  ai-code-review:
+    name: AI Code Review (CodeRabbit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: AI Code Review
+        uses: coderabbitai/ai-pr-reviewer@latest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with:
+          review_comment_lgtm: false
+          language: "pt-BR"
+          path_filters: |
+            !**/*.lock
+            !**/node_modules/**
+            !reports/**
+          system_message: |
+            Você é um revisor de código especialista em Python, LangGraph, FastAPI e segurança de aplicações IA.
+            Revise o código focando em:
+            1. Segurança: credenciais expostas, injeção de código, validação de entradas
+            2. Corretude: lógica do grafo LangGraph, tratamento de erros, estados do agente
+            3. Performance: timeouts, retries, operações bloqueantes
+            4. Aderência aos padrões do projeto (type hints, Pydantic v2, estrutura de nodes)
+            Seja construtivo e objetivo. Aponte problemas concretos com sugestões de correção.
+        continue-on-error: true
+
+  # ── Coverage Trend Analysis ───────────────────────────────────────────────
+  coverage-trend:
+    name: Coverage Trend Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run tests with coverage
+        run: |
+          mkdir -p reports
+          pytest tests/unit/ \
+            --cov=app \
+            --cov-report=json:reports/coverage.json \
+            --cov-report=xml:reports/coverage.xml \
+            -q
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        continue-on-error: true
+
+      - name: Analyze coverage trend
+        run: python scripts/coverage_trend.py reports/
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        continue-on-error: true
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-coverage-reports
+          path: reports/
+          retention-days: 7
