@@ -1,3 +1,11 @@
+Amanda Espindula Machado
+
+Este é o Agente de Suporte Técnico: classifica tickets, recupera contexto e pode executar ações com aprovação humana.
+
+Link Github: https://github.com/amandaespindulamachado/ProjetoAvaliativo02AmandaEspindulaMachado
+
+Link vídeo : https://drive.google.com/file/d/1q2FWo7i5oDEwjOPnjNa9t444j8FTzvw3/view?usp=sharing
+
 Abra a UI do Swagger:
 URL: http://localhost:8000/docs
 Testar health (GET)
